@@ -31,3 +31,14 @@ for f in list(root.glob('src/main/**/*')):
         f.unlink()
         icon.save(target / (f.stem + '.png'))
         print('Vector:', f)
+# Names
+brand = re.compile(r'(?<![\w/.])(?:(?:mojo|mj) ?launcher|mojo)(?![\w/]|\.\w)', re.I)
+for f in root.glob('src/main/res/values*/*.xml'):
+    old = f.read_text(encoding='utf-8')
+    new = re.sub(r'>[^<]+<',
+                 lambda m: brand.sub(
+                     lambda b: 'EgoMC' if b[0].lower() == 'mojo' else 'EgoMC Launcher', m[0]),
+                 old)
+    if new != old:
+        f.write_text(new, encoding='utf-8')
+        print('Name:', f)
