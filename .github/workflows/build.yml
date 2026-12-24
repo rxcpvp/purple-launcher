@@ -1,4 +1,4 @@
-name: Build purple launcher
+name: Build EgoMC Launcher
 
 on:
   workflow_dispatch:
@@ -7,6 +7,8 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download MojoLauncher source
         run: git clone --recursive https://github.com/MojoLauncher/MojoLauncher.git app
 
@@ -15,10 +17,11 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Apply purple and black theme
+      - name: Apply theme, name and icon
         run: |
           cat > theme.py << 'EOF'
-          import re, colorsys, pathlib
+          import re, colorsys, pathlib, shutil
+          import xml.etree.ElementTree as ET
 
           def recolor(m):
               h = m.group(1)
@@ -28,9 +31,9 @@ jobs:
               r, g, b = (int(rgb[i:i+2], 16) / 255 for i in (0, 2, 4))
               _, light, sat = colorsys.rgb_to_hls(r, g, b)
               if sat > 0.35 and 0.15 < light < 0.85:
-                  r, g, b = colorsys.hls_to_rgb(0.76, min(max(light, 0.45), 0.65), 0.80)
+                  r, g, b = colorsys.hls_to_rgb(0.81, min(max(light, 0.45), 0.65), 0.95)
               elif light < 0.45:
-                  r, g, b = colorsys.hls_to_rgb(0.76, light * 0.35, 0.25)
+                  r, g, b = colorsys.hls_to_rgb(0.80, max(0.14, light * 0.7), 0.80)
               else:
                   return m.group(0)
               return '#' + alpha + ''.join('%02X' % round(x * 255) for x in (r, g, b))
@@ -38,26 +41,46 @@ jobs:
           pattern = re.compile(
               r'(?<=[>"])#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?=[<"])')
 
-          count = 0
           for f in pathlib.Path('app').rglob('*.xml'):
-              if '/src/main/res/' not in f.as_posix():
+              if '/src/main/res/' in f.as_posix():
+                  old = f.read_text(encoding='utf-8')
+                  f.write_text(pattern.sub(recolor, old), encoding='utf-8')
+
+          A = '{http://schemas.android.com/apk/res/android}'
+          ET.register_namespace('android', A[1:-1])
+          ET.register_namespace('tools', 'http://schemas.android.com/tools')
+
+          for m in pathlib.Path('app').glob('*/src/main/AndroidManifest.xml'):
+              if 'android.intent.category.LAUNCHER' not in m.read_text(encoding='utf-8'):
                   continue
-              old = f.read_text(encoding='utf-8')
-              new = pattern.sub(recolor, old)
-              if new != old:
-                  f.write_text(new, encoding='utf-8')
-                  count += 1
-          print('Files recolored:', count)
+              drawable = m.parent / 'res' / 'drawable-nodpi'
+              drawable.mkdir(parents=True, exist_ok=True)
+              shutil.copy('icon.webp', drawable / 'egomc_icon.webp')
+              tree = ET.parse(m)
+              application = tree.getroot().find('application')
+              entries = [application]
+              for item in list(application):
+                  if any(c.get(A + 'name') == 'android.intent.category.LAUNCHER'
+                         for c in item.iter('category')):
+                      entries.append(item)
+              for e in entries:
+                  e.set(A + 'label', 'EgoMC Launcher')
+                  e.set(A + 'icon', '@drawable/egomc_icon')
+                  e.set(A + 'roundIcon', '@drawable/egomc_icon')
+              tree.write(m, encoding='utf-8', xml_declaration=True)
+              print('Updated', m)
           EOF
           python3 theme.py
+
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Build APK
         working-directory: app
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --build-cache
 
       - uses: actions/upload-artifact@v4
         with:
-          name: purple-launcher-apk
+          name: egomc-launcher-apk
           path: app/**/build/outputs/apk/**/*.apk
