@@ -1,0 +1,63 @@
+name: Build purple launcher
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download MojoLauncher source
+        run: git clone --recursive https://github.com/MojoLauncher/MojoLauncher.git app
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Apply purple and black theme
+        run: |
+          cat > theme.py << 'EOF'
+          import re, colorsys, pathlib
+
+          def recolor(m):
+              h = m.group(1)
+              if len(h) in (3, 4):
+                  h = ''.join(c * 2 for c in h)
+              alpha, rgb = (h[:2], h[2:]) if len(h) == 8 else ('', h)
+              r, g, b = (int(rgb[i:i+2], 16) / 255 for i in (0, 2, 4))
+              _, light, sat = colorsys.rgb_to_hls(r, g, b)
+              if sat > 0.35 and 0.15 < light < 0.85:
+                  # accent colors become purple
+                  r, g, b = colorsys.hls_to_rgb(0.76, min(max(light, 0.45), 0.65), 0.80)
+              elif light < 0.45:
+                  # dark backgrounds become black / very dark purple
+                  r, g, b = colorsys.hls_to_rgb(0.76, light * 0.35, 0.25)
+              else:
+                  return m.group(0)  # keep light text readable
+              return '#' + alpha + ''.join('%02X' % round(x * 255) for x in (r, g, b))
+
+          pattern = re.compile(
+              r'(?<=[>"])#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?=[<"])')
+
+          count = 0
+          for f in pathlib.Path('app/app_pojavlauncher/src/main/res').rglob('*.xml'):
+              old = f.read_text(encoding='utf-8')
+              new = pattern.sub(recolor, old)
+              if new != old:
+                  f.write_text(new, encoding='utf-8')
+                  count += 1
+          print('Files recolored:', count)
+          EOF
+          python3 theme.py
+
+      - name: Build APK
+        working-directory: app
+        run: |
+          chmod +x gradlew
+          ./gradlew :app_pojavlauncher:assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: purple-launcher-apk
+          path: app/app_pojavlauncher/build/outputs/apk/debug/*.apk
