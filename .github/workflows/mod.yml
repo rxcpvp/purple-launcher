@@ -1,4 +1,4 @@
- name: Build EgoMC Mod
+name: Build EgoMC Mod
 on: workflow_dispatch
 
 jobs:
