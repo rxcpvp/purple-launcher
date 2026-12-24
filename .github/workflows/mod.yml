@@ -1,0 +1,182 @@
+name: Build EgoMC Mod
+on: workflow_dispatch
+
+jobs:
+  mod:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: current }
+      - name: Create mod files
+        run: |
+          mkdir -p src/main/java/me/egomc src/main/resources
+          cat > settings.gradle << 'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'egomc'
+          EOF
+          cat > build.gradle << 'EOF'
+          plugins { id 'net.fabricmc.fabric-loom-remap' version '1.19-SNAPSHOT' }
+          version = '1.0.0'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.21.11'
+              mappings loom.officialMojangMappings()
+              modImplementation 'net.fabricmc:fabric-loader:0.19.3'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.141.4+1.21.11'
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 21 }
+          EOF
+          cat > src/main/resources/fabric.mod.json << 'EOF'
+          {"schemaVersion":1,"id":"egomc","version":"1.0.0","name":"EgoMC",
+           "environment":"client",
+           "entrypoints":{"client":["me.egomc.EgoMC"]},
+           "depends":{"minecraft":"1.21.11","fabric-api":"*"}}
+          EOF
+          cat > art.py << 'EOF'
+          import os, json
+          from PIL import Image, ImageDraw, ImageFont
+
+          base = 'src/main/resources/assets/minecraft/textures/gui/'
+          os.makedirs(base + 'title', exist_ok=True)
+          os.makedirs(base + 'sprites/widget', exist_ok=True)
+
+          logo = Image.new('RGBA', (1024, 256))
+          ImageDraw.Draw(logo).text((512, 88), 'EgoMC', anchor='mm',
+              font=ImageFont.load_default(size=170), fill=(200, 80, 255),
+              stroke_width=10, stroke_fill=(20, 0, 30))
+          logo.save(base + 'title/minecraft.png')
+          logo.save(base + 'title/minceraft.png')
+          Image.new('RGBA', (512, 64)).save(base + 'title/edition.png')
+
+          meta = {'gui': {'scaling': {'type': 'nine_slice',
+                  'width': 200, 'height': 20, 'border': 3}}}
+          for name, fill, edge in [
+                  ('button', (18, 5, 28), (130, 40, 190)),
+                  ('button_highlighted', (75, 15, 120), (215, 140, 255)),
+                  ('button_disabled', (15, 12, 18), (60, 50, 70))]:
+              img = Image.new('RGBA', (200, 20), fill + (255,))
+              ImageDraw.Draw(img).rectangle((0, 0, 199, 19), outline=edge, width=2)
+              path = base + 'sprites/widget/' + name + '.png'
+              img.save(path)
+              with open(path + '.mcmeta', 'w') as f:
+                  json.dump(meta, f)
+          EOF
+          pip install pillow && python3 art.py
+          cat > src/main/java/me/egomc/EgoMC.java << 'EOF'
+          package me.egomc;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.components.Button;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.resources.Identifier;
+          import java.util.ArrayDeque;
+
+          public class EgoMC implements ClientModInitializer {
+              static final String[] NAMES = {"FPS", "CPS", "Keystrokes", "Coordinates"};
+              static final boolean[] ON = {true, true, true, true};
+              final ArrayDeque<Long> clicks = new ArrayDeque<>();
+              boolean wasDown;
+              Integer oldFov;
+
+              public void onInitializeClient() {
+                  KeyMapping.Category cat = KeyMapping.Category.register(
+                          Identifier.fromNamespaceAndPath("egomc", "main"));
+                  KeyMapping menu = KeyBindingHelper.registerKeyBinding(
+                          new KeyMapping("key.egomc.menu", 344, cat));
+                  KeyMapping zoom = KeyBindingHelper.registerKeyBinding(
+                          new KeyMapping("key.egomc.zoom", 67, cat));
+
+                  ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+                      while (menu.consumeClick()) mc.setScreen(new Menu());
+                      if (zoom.isDown() && oldFov == null) {
+                          oldFov = mc.options.fov().get();
+                          mc.options.fov().set(30);
+                      } else if (!zoom.isDown() && oldFov != null) {
+                          mc.options.fov().set(oldFov);
+                          oldFov = null;
+                      }
+                  });
+
+                  HudElementRegistry.addLast(
+                          Identifier.fromNamespaceAndPath("egomc", "hud"), (g, delta) -> draw(g));
+              }
+
+              void draw(GuiGraphics g) {
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc.player == null || mc.options.hideGui) return;
+                  long now = System.currentTimeMillis();
+                  boolean down = mc.options.keyAttack.isDown();
+                  if (down && !wasDown) clicks.add(now);
+                  wasDown = down;
+                  while (!clicks.isEmpty() && now - clicks.peek() > 1000) clicks.poll();
+                  int y = 6;
+                  if (ON[0]) y = line(g, "FPS: " + mc.getFps(), y);
+                  if (ON[1]) y = line(g, "CPS: " + clicks.size(), y);
+                  if (ON[3]) y = line(g, "XYZ: " + (int) mc.player.getX() + " "
+                          + (int) mc.player.getY() + " " + (int) mc.player.getZ(), y);
+                  if (ON[2]) {
+                      key(g, "W", mc.options.keyUp, 26, y);
+                      key(g, "A", mc.options.keyLeft, 6, y + 20);
+                      key(g, "S", mc.options.keyDown, 26, y + 20);
+                      key(g, "D", mc.options.keyRight, 46, y + 20);
+                  }
+              }
+
+              int line(GuiGraphics g, String text, int y) {
+                  Minecraft mc = Minecraft.getInstance();
+                  g.fill(4, y - 2, 10 + mc.font.width(text), y + 10, 0xA0240038);
+                  g.drawString(mc.font, text, 7, y, 0xFFD58CFF);
+                  return y + 14;
+              }
+
+              void key(GuiGraphics g, String text, KeyMapping k, int x, int y) {
+                  g.fill(x, y, x + 18, y + 18, k.isDown() ? 0xE0B23CFF : 0xA0240038);
+                  g.drawString(Minecraft.getInstance().font, text, x + 6, y + 5, 0xFFFFFFFF);
+              }
+
+              static class Menu extends Screen {
+                  Menu() { super(Component.literal("EgoMC")); }
+
+                  protected void init() {
+                      for (int i = 0; i < NAMES.length; i++) {
+                          final int n = i;
+                          addRenderableWidget(Button.builder(label(n), b -> {
+                              ON[n] = !ON[n];
+                              b.setMessage(label(n));
+                          }).bounds(width / 2 - 75, height / 2 - 45 + i * 24, 150, 20).build());
+                      }
+                  }
+
+                  static Component label(int n) {
+                      return Component.literal(NAMES[n] + (ON[n] ? ": ON" : ": OFF"));
+                  }
+
+                  public void render(GuiGraphics g, int mx, int my, float delta) {
+                      g.fill(width / 2 - 95, height / 2 - 78,
+                             width / 2 + 95, height / 2 + 60, 0xE0240038);
+                      g.drawCenteredString(font, "EgoMC", width / 2, height / 2 - 66, 0xFFD58CFF);
+                      super.render(g, mx, my, delta);
+                  }
+
+                  public boolean isPauseScreen() { return false; }
+              }
+          }
+          EOF
+      - run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: egomc-mod
+          path: build/libs/*.jar
