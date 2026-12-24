@@ -28,20 +28,20 @@ jobs:
               r, g, b = (int(rgb[i:i+2], 16) / 255 for i in (0, 2, 4))
               _, light, sat = colorsys.rgb_to_hls(r, g, b)
               if sat > 0.35 and 0.15 < light < 0.85:
-                  # accent colors become purple
                   r, g, b = colorsys.hls_to_rgb(0.76, min(max(light, 0.45), 0.65), 0.80)
               elif light < 0.45:
-                  # dark backgrounds become black / very dark purple
                   r, g, b = colorsys.hls_to_rgb(0.76, light * 0.35, 0.25)
               else:
-                  return m.group(0)  # keep light text readable
+                  return m.group(0)
               return '#' + alpha + ''.join('%02X' % round(x * 255) for x in (r, g, b))
 
           pattern = re.compile(
               r'(?<=[>"])#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?=[<"])')
 
           count = 0
-          for f in pathlib.Path('app/app_pojavlauncher/src/main/res').rglob('*.xml'):
+          for f in pathlib.Path('app').rglob('*.xml'):
+              if '/src/main/res/' not in f.as_posix():
+                  continue
               old = f.read_text(encoding='utf-8')
               new = pattern.sub(recolor, old)
               if new != old:
@@ -55,9 +55,9 @@ jobs:
         working-directory: app
         run: |
           chmod +x gradlew
-          ./gradlew :app_pojavlauncher:assembleDebug
+          ./gradlew assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
           name: purple-launcher-apk
-          path: app/app_pojavlauncher/build/outputs/apk/debug/*.apk
+          path: app/**/build/outputs/apk/**/*.apk
