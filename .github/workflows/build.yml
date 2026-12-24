@@ -71,7 +71,8 @@ jobs:
               print('Updated', m)
           EOF
           python3 theme.py
-
+      - name: Extra changes
+        run: pip install pillow && python3 extra.py
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Build APK
